@@ -101,9 +101,9 @@ class PrivilegedFilesService() : IPrivilegedFiles.Stub() {
         )
 
         return records.joinToString("\n") { entry ->
-            escape(entry.name) + '\\t' +
-                (if (entry.directory) 'd' else 'f') + '\\t' +
-                entry.size + '\\t' +
+            escape(entry.name) + '\t' +
+                (if (entry.directory) 'd' else 'f') + '\t' +
+                entry.size + '\t' +
                 entry.modified
         }
     }
