@@ -64,21 +64,47 @@ class PrivilegedFilesService() : IPrivilegedFiles.Stub() {
      * record of its own.
      */
     override fun list(path: String): String {
-        val entries = File(path).listFiles() ?: return ""
+        // File.listFiles() returns null for several unrelated conditions (missing path,
+        // not a directory, denied access, or an I/O failure). Returning an empty string here
+        // made an inaccessible directory look genuinely empty in the UI.
+        //
+        // Os.listdir() preserves the kernel errno, so the caller can show the actual refusal
+        // instead of silently hiding it. This does not change the process identity or permissions.
+        val names = try {
+            android.system.Os.listdir(path)
+        } catch (error: android.system.ErrnoException) {
+            val reason = error.message ?: "errno ${error.errno}"
+            throw IllegalStateException("Cannot list '$path': $reason", error)
+        }
 
-        // Directories first, then by name, so the screen and the service agree on the order and
-        // the app is not sorting several hundred records it just paid a binder call for.
-        val sorted = entries.sortedWith(
-            compareByDescending<File> { it.isDirectory }
+        data class Record(
+            val name: String,
+            val directory: Boolean,
+            val size: Long,
+            val modified: Long
+        )
+
+        val records = names.map { name ->
+            val child = File(path, name)
+            val stat = runCatching { android.system.Os.stat(child.path) }.getOrNull()
+            Record(
+                name = name,
+                directory = stat?.let {
+                    android.system.OsConstants.S_ISDIR(it.st_mode)
+                } ?: child.isDirectory,
+                size = stat?.st_size ?: 0L,
+                modified = stat?.st_mtime?.times(1000L) ?: 0L
+            )
+        }.sortedWith(
+            compareByDescending<Record> { it.directory }
                 .thenBy { it.name.lowercase() }
         )
 
-        return sorted.joinToString("\n") { entry ->
-            val size = if (entry.isDirectory) 0L else runCatching { entry.length() }.getOrDefault(0L)
-            escape(entry.name) + '\t' +
-                (if (entry.isDirectory) 'd' else 'f') + '\t' +
-                size + '\t' +
-                entry.lastModified()
+        return records.joinToString("\n") { entry ->
+            escape(entry.name) + '\\t' +
+                (if (entry.directory) 'd' else 'f') + '\\t' +
+                entry.size + '\\t' +
+                entry.modified
         }
     }
 
