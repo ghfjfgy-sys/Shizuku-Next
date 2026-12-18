@@ -1,0 +1,75 @@
+name: Temporary Signed Release APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: temporary-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout source and submodules
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          submodules: recursive
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Create ephemeral signing key
+        shell: bash
+        run: |
+          PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::$PASS"
+          echo "TEMP_SIGN_PASS=$PASS" >> "$GITHUB_ENV"
+          keytool -genkeypair -v \
+            -keystore "$GITHUB_WORKSPACE/temp-release.jks" \
+            -storepass "$PASS" -keypass "$PASS" \
+            -alias temporary-release -keyalg RSA -keysize 3072 -validity 30 \
+            -dname "CN=Temporary Shizuku Next Build, OU=CI, O=Local Test, C=NL"
+          cat > signing.properties <<EOF
+          KEYSTORE_PASSWORD=$PASS
+          KEYSTORE_ALIAS=temporary-release
+          KEYSTORE_ALIAS_PASSWORD=$PASS
+          KEYSTORE_FILE=../temp-release.jks
+          EOF
+          keytool -list -v -keystore temp-release.jks -storepass "$PASS" -alias temporary-release | grep -E 'SHA256:|SHA-256:'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build minified release APK
+        shell: bash
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          ./gradlew --no-daemon :manager:assembleRelease
+          APK=$(find manager/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          mkdir -p dist
+          cp "$APK" dist/shizuku-next-temporary-release.apk
+          cp manager/build/outputs/mapping/release/mapping.txt dist/ 2>/dev/null || true
+          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+          apksigner verify --verbose --print-certs dist/shizuku-next-temporary-release.apk
+
+      - name: Upload temporary release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: shizuku-next-temporary-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f temp-release.jks signing.properties
