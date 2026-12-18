@@ -2,6 +2,19 @@ name: Temporary Signed Release APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [Development]
+    paths:
+      - '.github/workflows/temporary-release.yml'
+      - 'manager/**'
+      - 'server/**'
+      - 'shell/**'
+      - 'stub/**'
+      - 'api'
+      - 'gradle/**'
+      - '*.gradle'
+      - 'gradlew'
+      - 'gradle.properties'
 
 permissions:
   contents: read
@@ -32,7 +45,6 @@ jobs:
         run: |
           PASS="$(openssl rand -hex 24)"
           echo "::add-mask::$PASS"
-          echo "TEMP_SIGN_PASS=$PASS" >> "$GITHUB_ENV"
           keytool -genkeypair -v \
             -keystore "$GITHUB_WORKSPACE/temp-release.jks" \
             -storepass "$PASS" -keypass "$PASS" \
@@ -58,9 +70,10 @@ jobs:
           test -n "$APK"
           mkdir -p dist
           cp "$APK" dist/shizuku-next-temporary-release.apk
-          cp manager/build/outputs/mapping/release/mapping.txt dist/ 2>/dev/null || true
+          cp out/mapping/mapping-*.txt dist/mapping.txt 2>/dev/null || true
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
-          apksigner verify --verbose --print-certs dist/shizuku-next-temporary-release.apk
+          APKSIGNER="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs dist/shizuku-next-temporary-release.apk
 
       - name: Upload temporary release APK
         uses: actions/upload-artifact@v4
